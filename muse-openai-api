@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# Launcher for the local OpenAI-compatible bridge in front of muse-cli.
+# Uses muse-cli's own uv-tool Python (that's where the package lives);
+# muse_openai.py also finds it itself when run with any python3.
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec ~/.local/share/uv/tools/muse-cli/bin/python "$DIR/muse_openai.py" "$@"
