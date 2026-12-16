@@ -51,6 +51,9 @@ bridge on port 8787 is untouched.
 
 ## Usage
 
+Full step-by-step deployment (bridge service, OpenCode, Pi,
+verification, updating, troubleshooting): `docs/DEPLOYMENT.md`.
+
 1. Start the bridge (or use the vibe-panel tab):
 
        ~/.local/share/uv/tools/muse-cli/bin/python bridge/muse_bridge.py --port 8788
