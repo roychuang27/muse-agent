@@ -1,6 +1,4 @@
 __pycache__/
 *.pyc
-server.log
-*.log
-.env*
-.bridge-state.json
+node_modules/
+bridge/.bridge-state.json
