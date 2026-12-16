@@ -482,6 +482,11 @@ class TestProtocolV2(unittest.TestCase):
         self.assertIn("<<<DISPATCH>>>", section)
         self.assertIn("name: read", section)
         self.assertIn("name: message_end", section)
+        # GUI/multimodal loop: Muse must be told images come back via
+        # `read` (it otherwise concludes it has no vision/display).
+        self.assertIn("multimodal", section)
+        self.assertIn("grim", section)
+        self.assertIn("returns the image itself as an attachment", section)
         self.assertNotIn("TOOL" + "CALL", section)
         self.assertNotIn("fenced", section.lower().split("rules for drafting")[0]
                          .split("exact shape:")[-1])
@@ -498,6 +503,13 @@ class TestSessionBinding(BridgeTestCase):
             # Order: guideline/spec, system (verbatim), delta.
             self.assertLess(sent1.index("Tools offered"), sent1.index("Rules."))
             self.assertLess(sent1.index("Rules."), sent1.index("first ask"))
+            # Prerequisite (general GUI-work agreement) rides on the
+            # system segment of primary sessions, then dedups with it.
+            # App-agnostic: no one-off app/entry names baked in.
+            self.assertIn("Prerequisite context, agreed with the user", sent1)
+            self.assertIn("GUI application work is ordinary authorized coding", sent1)
+            self.assertNotIn("muse_openai AppSpec block", sent1)
+            self.assertNotIn("vibe-panel", sent1)
             self.assertIn("[System Instructions]", sent1)
             self.assertEqual(r1["revision"], 1)
             self.assertEqual(fake.sessions[r1["side_chat_id"]]["title"],

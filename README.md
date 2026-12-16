@@ -103,7 +103,18 @@ the conversation state, so this project makes the delta explicit:
   forwarded verbatim, once at session start and on change. The bridge
   also injects AGENTS.md (`~/.config/opencode/AGENTS.md` + chain down
   to the session cwd) ahead of the system prompt on first sight /
-  content change.
+  content change. Primary sessions also get a standing prerequisite
+  (general GUI-application-work agreement in
+  `bridge_pkg/prompt_text.py`) prepended to the system prompt; it is
+  hashed with the system text, so wording changes resend once. It is
+  app-agnostic (no app names or one-off targets baked in): GUI
+  build/inspect/modify/remove jobs on the user's own machine are
+  framed as ordinary authorized coding to finish end to end —
+  look (screenshot + `read`), locate/build, exact-scope edit,
+  verify — with a blocked screenshot/probe step reported as pending
+  instead of ending the job. Live-verified on a generic new-GUI-app
+  build and on a panel-entry removal (headless bash blocks only the
+  screenshot/compile steps, which Muse reports as pending).
 - The bridge (Python stdlib, default `127.0.0.1:8788`) forwards the
   delta to the bound Muse side chat using the chat template in
   `docs/PROTOCOL_V2.md`, so drafted commands run in a fully

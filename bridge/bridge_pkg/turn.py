@@ -16,7 +16,8 @@ from .errors import BridgeError, BridgeTimeout
 from .fitting import build_prompt_fitted
 from .gateway_pool import GatewayPoolMixin
 from .log import log
-from .prompt_text import BRIDGE_NOTE_START, phantom_nudge_section
+from .prompt_text import (BRIDGE_NOTE_START, PREREQUISITE_PROMPT,
+                          phantom_nudge_section)
 from .reply import ReplyMixin
 from .reply_rules import PHANTOM_MAX_NUDGES, PHANTOM_MIN_REMAINING, _looks_phantom_action
 from .sessions import SessionStoreMixin
@@ -152,7 +153,13 @@ class MuseBridge(GatewayPoolMixin, SessionStoreMixin, ReplyMixin):
                 + "\nDo not retry them unless still relevant to the "
                   "current request.\n[/Bridge note]")
         # System: send on first sight / hash change; identical resend drops.
-        sys_hash = _sha(system_text)
+        # Primary sessions get the standing prerequisite prepended; the
+        # hash covers the effective text, so prerequisite wording
+        # changes resend the segment once.
+        effective_system = (
+            PREREQUISITE_PROMPT + "\n\n" + system_text
+            if system_text and kind == "primary" else system_text)
+        sys_hash = _sha(effective_system)
         send_system = bool(system_text) and sys_hash != stored_system_hash
         # AGENTS.md: injected ahead of the system prompt on first sight /
         # content change (primary sessions only; tracked separately so a
@@ -164,7 +171,7 @@ class MuseBridge(GatewayPoolMixin, SessionStoreMixin, ReplyMixin):
         system_segment = "\n\n".join(p for p in (
             feedback_segment,
             agents_text if send_agents else "",
-            system_text if send_system else "") if p)
+            effective_system if send_system else "") if p)
         # Tools: None = not resent (mode persists if spec already sent,
         # schemas unknown so no validation, but the offered names persist
         # so blocked dispatches still bounce); [] = tools mode off.
@@ -189,7 +196,7 @@ class MuseBridge(GatewayPoolMixin, SessionStoreMixin, ReplyMixin):
             log(f"AGENTS.md injected files={agents_files} chars={len(agents_text)} "
                 f"session={session_id or kind}")
         if send_system:
-            log(f"system prompt sent chars={len(system_text)} session={session_id or kind}")
+            log(f"system prompt sent chars={len(effective_system)} session={session_id or kind}")
         if prefix:
             log(f"tool spec sent tools={len(effective_tools)} session={session_id or kind}")
         prompt = build_prompt_fitted(prefix, system_segment, body)
