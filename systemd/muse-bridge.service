@@ -1,0 +1,15 @@
+[Unit]
+Description=Muse delta bridge for OpenCode and Pi
+After=network.target muse-bridge.socket
+Requires=muse-bridge.socket
+
+[Service]
+WorkingDirectory=__REPO__/bridge
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/muse-bridge/env
+ExecStart=__PYTHON__ -u __REPO__/bridge/muse_bridge.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

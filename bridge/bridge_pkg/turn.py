@@ -100,7 +100,7 @@ class MuseBridge(GatewayPoolMixin, SessionStoreMixin, ReplyMixin):
                                          attachments, first_user, timeout,
                                          on_delta, harness=harness)
             except BridgeError as e:
-                broken = broken or e.status >= 502
+                broken = broken or e.status >= 502 or e.retryable
                 if e.retryable and attempt < 2:
                     log("gateway connection lost before send landed; "
                         f"retrying on fresh gateway "
@@ -116,6 +116,14 @@ class MuseBridge(GatewayPoolMixin, SessionStoreMixin, ReplyMixin):
                                       "auth_error") from e
                 raise BridgeError(502, f"Muse gateway error: {e}",
                                   "gateway_error") from e
+            except Exception:
+                # Raw transport errors (e.g. WS_SEND connection reset
+                # from a path that does not wrap them in BridgeError)
+                # must not return the dead gateway to the idle pool:
+                # pooled poisoned connections then fail every later
+                # turn until the process restarts (2026-12-17).
+                broken = True
+                raise
             finally:
                 if locked:
                     lock.release()

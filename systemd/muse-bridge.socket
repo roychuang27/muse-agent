@@ -1,0 +1,9 @@
+[Unit]
+Description=Muse delta bridge socket (starts muse-bridge.service on first Pi/OpenCode connection)
+
+[Socket]
+ListenStream=127.0.0.1:8788
+Service=muse-bridge.service
+
+[Install]
+WantedBy=sockets.target

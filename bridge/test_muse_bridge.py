@@ -11,6 +11,7 @@ import base64
 import http.client
 import json
 import os
+import socket
 import tempfile
 import threading
 import time
@@ -158,6 +159,38 @@ class TestGatewayReconnect(BridgeTestCase):
         self.assertEqual(result["text"], "recovered")
         self.assertEqual(len(fake.sent), 1)  # prompt sent exactly once
         self.assertGreaterEqual(len(created), 2)  # fresh gateway acquired
+
+    def test_raw_transport_error_evicts_gateway_from_pool(self):
+        # 2026-12-17: WS_SEND resets raised outside the wrapped send
+        # path propagated raw (status=500), broken stayed False, and
+        # the dead gateway returned to the idle pool, failing every
+        # later turn until the bridge process restarted.
+        class DeadGateway(FakeGateway):
+            def __init__(self):
+                super().__init__([])
+                self.closed = False
+            def call_json(self, method, body=None):
+                raise RuntimeError(
+                    "Failed to WS_SEND, curl: (43) Send failure: "
+                    "Connection reset by peer")
+            def close(self):
+                self.closed = True
+        dead = DeadGateway()
+        good = FakeGateway(["recovered"])
+        created = []
+        def factory():
+            created.append(1)
+            return dead if len(created) == 1 else good
+        bridge = m.MuseBridge(timeout=5, poll=0.01, cfg={"node_id": "test"},
+                              gateway_factory=factory,
+                              start_session_fn=good.start_session)
+        with self.assertRaises(RuntimeError):
+            self.run_turn(bridge, turn_req())
+        self.assertTrue(dead.closed)          # evicted, not pooled
+        self.assertEqual(bridge._idle_gateways.qsize(), 0)
+        result = self.run_turn(bridge, turn_req())
+        self.assertEqual(result["text"], "recovered")
+        self.assertEqual(len(created), 2)     # fresh gateway, no restart
 
     def test_non_connection_send_error_not_retried(self):
         bridge, fake, created = self.make_flaky_bridge(99, "boom")
@@ -797,6 +830,50 @@ class TestHttpSse(BridgeTestCase):
         self.assertEqual(events[0][0], "error")
         self.assertEqual(events[0][1]["code"], "invalid_request")
         self.assertIn("protocol", events[0][1]["message"])
+
+
+class TestSocketActivation(BridgeTestCase):
+    def test_inherited_listening_socket_is_served(self):
+        bridge, _fake = self.make_bridge()
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(5)
+        port = listener.getsockname()[1]
+        server, activated = m.make_server(
+            "127.0.0.1", 8788,
+            environ={"LISTEN_FDS": "1", "LISTEN_PID": str(os.getpid())},
+            listen_fd=listener.fileno())
+        listener.detach()  # fd ownership moved to the server socket
+        self.assertTrue(activated)
+        self.assertEqual(server.server_address[1], port)
+        server.bridge, server.api_key = bridge, None
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", "/health")
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(resp.read())["status"], "ok")
+        conn.close()
+
+    def test_non_loopback_inherited_socket_refused_without_key(self):
+        listener = socket.socket()
+        listener.bind(("0.0.0.0", 0))
+        listener.listen(5)
+        with self.assertRaises(SystemExit):
+            m.make_server(
+                "127.0.0.1", 8788,
+                environ={"LISTEN_FDS": "1", "LISTEN_PID": str(os.getpid())},
+                listen_fd=listener.fileno())
+        listener.detach()
+
+    def test_no_listen_fds_binds_directly(self):
+        server, activated = m.make_server("127.0.0.1", 0, environ={})
+        self.addCleanup(server.server_close)
+        self.assertFalse(activated)
+        self.assertGreater(server.server_address[1], 0)
 
 
 @unittest.skipUnless(os.environ.get("MUSE_BRIDGE_LIVE_TEST"),

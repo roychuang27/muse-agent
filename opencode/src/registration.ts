@@ -18,7 +18,9 @@ export const MODEL_RECORD = {
     input: ["text", "image", "pdf", "audio", "video"],
     output: ["text"],
   },
-  limit: { context: 262144, output: 16384 },
+  // Effectively infinite context: the bound Muse side chat holds the
+  // real context, so OpenCode auto-compaction must never trigger on size.
+  limit: { context: 1_000_000_000_000, output: 16384 },
   cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
   variants: [] as unknown[],
   time: { released: 1767225600000 },

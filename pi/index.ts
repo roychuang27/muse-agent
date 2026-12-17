@@ -54,7 +54,10 @@ export default function (pi: ExtensionAPI) {
         reasoning: false,
         input: ["text", "image"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 262144,
+        // Effectively infinite: the bound Muse side chat holds the real
+        // context, so Pi auto-compaction must never trigger on size.
+        // (settings.json also has compaction.enabled=false.)
+        contextWindow: 1_000_000_000_000,
         maxTokens: 16384,
       },
     ],

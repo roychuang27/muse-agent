@@ -16,9 +16,14 @@ extraction and refresh cadence are dropped.
 
 Stdlib only, on top of the installed muse-cli package. Binds 127.0.0.1
 by default; non-loopback requires --api-key (Bearer or x-api-key).
+Supports systemd socket activation: when LISTEN_FDS/LISTEN_PID say a
+listening socket was passed on fd 3 (see ../systemd/), that socket is
+served instead of binding --host/--port, so the first client
+connection (Pi/OpenCode) starts the service.
 """
 import argparse
 import os
+import socket
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path  # noqa: F401  (tests use m.Path)
@@ -46,6 +51,45 @@ from bridge_pkg.tool_validate import _type_ok, _validate_args, invalid_call_nudg
 from bridge_pkg.toolcall_parse import _CLOSE_TAG, _JSON_DECODER, _LANG_RE, _OPEN_RE, _V2_END, _V2_OPEN, _consume_closers, _consume_openers, _fence_lang_end, _looks_like_tool_call, _skip_ws, parse_reply_drafts, parse_text_toolcalls, parse_text_toolcalls_detailed, parse_v2_blocks  # noqa: F401
 from bridge_pkg.tools import ARGS_KEYS, DEFAULT_ALLOW_TOOLS, _call_name, _norm_call, canonical_tool_name, normalize_tools, parse_tool_file, tools_hash  # noqa: F401
 from bridge_pkg.turn import MuseBridge  # noqa: F401
+
+
+def make_server(host, port, *, api_key=None, environ=None, listen_fd=3):
+    """Return (server, socket_activated).
+
+    With systemd socket activation the listening socket arrives on
+    fd 3 and systemd, not this process, owns the bind; the socket's
+    own address is authoritative and --host/--port are ignored.
+    Otherwise bind (host, port) directly. Either way a non-loopback
+    address without an API key is refused.
+    """
+    env = os.environ if environ is None else environ
+    try:
+        listen_fds = int(env.get("LISTEN_FDS", "0"))
+        listen_pid = int(env.get("LISTEN_PID", "0"))
+    except ValueError:
+        listen_fds, listen_pid = 0, 0
+    if listen_fds >= 1 and listen_pid in (0, os.getpid()):
+        sock = socket.socket(fileno=listen_fd)
+        sock.setblocking(True)
+        address = sock.getsockname()
+        if address[0] not in LOOPBACK and not api_key:
+            sock.close()
+            raise SystemExit(
+                f"socket-activated address {address[0]} is not loopback "
+                "but no --api-key / MUSE_BRIDGE_API_KEY is set; refusing "
+                "to expose your Muse agent unauthenticated")
+        server = ThreadingHTTPServer(address[:2], Handler,
+                                     bind_and_activate=False)
+        server.socket.close()  # placeholder from __init__; use inherited
+        server.socket = sock
+        server.server_address = address
+        return server, True
+    if host not in LOOPBACK and not api_key:
+        raise SystemExit(
+            "--host is not loopback but no --api-key / "
+            "MUSE_BRIDGE_API_KEY is set; refusing to expose your Muse "
+            "agent unauthenticated")
+    return ThreadingHTTPServer((host, port), Handler), False
 
 
 def main(argv=None):
@@ -78,16 +122,19 @@ def main(argv=None):
     args = ap.parse_args(argv)
     allow_tools = None if args.allow_tools.strip().lower() == "all" else {
         x.strip() for x in args.allow_tools.split(",") if x.strip()}
-    if args.host not in LOOPBACK and not args.api_key:
-        ap.error("--host is not loopback but no --api-key / MUSE_BRIDGE_API_KEY "
-                 "is set; refusing to expose your Muse agent unauthenticated")
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    try:
+        server, socket_activated = make_server(
+            args.host, args.port, api_key=args.api_key)
+    except SystemExit as exc:
+        ap.error(str(exc))
     server.bridge = MuseBridge(timeout=args.timeout, poll=args.poll_interval,
                                allow_tools=allow_tools,
                                max_concurrent=args.max_concurrent,
                                state_file=args.state_file)
     server.api_key = args.api_key
-    log(f"ready http://{args.host}:{args.port}/v1/turns "
+    bound_host, bound_port = server.server_address[:2]
+    log(f"ready http://{bound_host}:{bound_port}/v1/turns "
+        f"{' (systemd socket-activated)' if socket_activated else ''} "
         f"auth={'bearer key' if args.api_key else 'none (loopback only)'} "
         f"timeout={args.timeout:.0f}s poll={args.poll_interval:g}s "
         f"tools={'all' if allow_tools is None else ','.join(sorted(allow_tools))} "

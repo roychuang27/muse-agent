@@ -18,7 +18,9 @@ bridge on port 8787 is untouched.
                 bridge HTTP/SSE client — imported by both clients
     opencode/   OpenCode plugin (provider muse-opencode, model muse)
     pi/         Pi extension (provider muse-pi, model muse)
-    docs/       DESIGN.md (spec), PROTOCOL_V2.md (draft encoding)
+    systemd/    muse-bridge.socket/.service + install.sh (socket
+                activation: first Pi/OpenCode connection starts it)
+    docs/       DESIGN.md (spec), PROTOCOL_V2.md, DEPLOYMENT.md
 
 - `bridge/` — `muse_bridge.py` is the CLI entry point (`main` +
   re-exports); the implementation lives in `bridge_pkg/`:
@@ -54,9 +56,11 @@ bridge on port 8787 is untouched.
 Full step-by-step deployment (bridge service, OpenCode, Pi,
 verification, updating, troubleshooting): `docs/DEPLOYMENT.md`.
 
-1. Start the bridge (or use the vibe-panel tab):
+1. Install the bridge as a systemd user service (socket-activated;
+   the first Pi/OpenCode connection starts it, and the vibe-panel
+   Muse Bridge tab shows/controls it):
 
-       ~/.local/share/uv/tools/muse-cli/bin/python bridge/muse_bridge.py --port 8788
+       systemd/install.sh
 
 2. OpenCode: plugin registered in global OpenCode config:
 

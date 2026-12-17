@@ -39,48 +39,54 @@ path where shown. No `npm install` / `bun install` is needed: both
 clients load TypeScript directly and import only harness APIs plus
 `shared/`.
 
-## 1. Start the bridge (shared by both harnesses)
+## 1. Install the bridge service (shared by both harnesses)
 
-Foreground, for a first run:
+The bridge runs as its own systemd user service with socket
+activation: systemd listens on `127.0.0.1:8788` and starts
+`muse-bridge.service` on the first client connection, so Pi or
+OpenCode connecting is what launches it — nothing to start by hand,
+and it survives the Vibe Control Panel closing. Install:
+
+    systemd/install.sh
+
+That renders `systemd/muse-bridge.socket` + `muse-bridge.service`
+into `~/.config/systemd/user/` (with this checkout's path and the
+muse-cli interpreter baked in; override the interpreter with
+`MUSE_BRIDGE_PYTHON`), creates `~/.config/muse-bridge/env`
+(settings the service reads), and enables + starts the socket.
+Verify:
+
+    systemctl --user status muse-bridge.socket muse-bridge.service
+    curl http://127.0.0.1:8788/health
+
+The `curl` is itself a first connection: it starts the service.
+Expect JSON with `"status": "ok"`, `"object": "muse-bridge"`.
+Endpoints are `GET /health` and `POST /v1/turns` (SSE). Logs:
+`journalctl --user -u muse-bridge.service -f`.
+
+Once started the service stays up. Stopping it
+(`systemctl --user stop muse-bridge.service`, or Stop in the Vibe
+Control Panel Muse Bridge tab) leaves the socket listening, so the
+next Pi/OpenCode connection starts it again; fully off is
+`systemctl --user stop muse-bridge.socket muse-bridge.service`
+(and `disable` the socket to keep it off across logins).
+
+On the author's machine the Vibe Control Panel Muse Bridge tab
+shows this service (Running / Listening / Stopped), controls it
+through systemctl, tails its journal, and mirrors its settings
+into `~/.config/muse-bridge/env` (port changes go to a socket
+drop-in). The panel does not health-probe while only the socket is
+listening, since that probe would start the service itself.
+
+Foreground, for a first run or debugging without systemd:
 
     ~/.local/share/uv/tools/muse-cli/bin/python bridge/muse_bridge.py --port 8788
 
-Then verify from another terminal:
-
-    curl http://127.0.0.1:8788/health
-
-Expect JSON with `"status": "ok"`, `"object": "muse-bridge"`.
-Endpoints are `GET /health` and `POST /v1/turns` (SSE).
-
-Keep exactly one bridge instance per port/state file. Session
+Keep exactly one bridge instance per port/state file — stop the
+socket/service before a foreground run on the same port. Session
 bindings persist in `bridge/.bridge-state.json` across restarts —
 do not delete it while sessions are bound, and never commit it
 (it is gitignored).
-
-### Optional: run it as a systemd user service
-
-`~/.config/systemd/user/muse-bridge.service`:
-
-    [Unit]
-    Description=Muse delta bridge for OpenCode and Pi
-    After=network-online.target
-
-    [Service]
-    WorkingDirectory=%h/Vibe/muse-ai-opencode-model
-    ExecStart=%h/.local/share/uv/tools/muse-cli/bin/python bridge/muse_bridge.py --port 8788
-    Restart=on-failure
-    RestartSec=3
-
-    [Install]
-    WantedBy=default.target
-
-    systemctl --user daemon-reload
-    systemctl --user enable --now muse-bridge
-    systemctl --user status muse-bridge
-
-Adjust `WorkingDirectory` to your checkout. On the author's
-machine the Vibe Control Panel delta-bridge tab manages this
-process instead; do not run both managers against one port.
 
 Bridge options (flags or `MUSE_BRIDGE_*` env equivalents):
 `--host` (default `127.0.0.1`), `--port` (8788), `--api-key`,
@@ -202,9 +208,11 @@ in-flight turns are not resumable across a bridge restart.
 
 ## 6. Troubleshooting
 
-- `Muse bridge unreachable at http://127.0.0.1:8788` — bridge
-  not running, wrong port, or client `bridgeUrl` /
-  `MUSE_BRIDGE_URL` pointing elsewhere. Check `/health` first.
+- `Muse bridge unreachable at http://127.0.0.1:8788` — socket
+  not listening (units not installed/enabled, or socket stopped),
+  wrong port, or client `bridgeUrl` / `MUSE_BRIDGE_URL` pointing
+  elsewhere. Check `systemctl --user status muse-bridge.socket`
+  and `journalctl --user -u muse-bridge.service`.
 - Model missing in Pi — symlink target wrong or Pi not reloaded;
   check `ls -l ~/.pi/agent/extensions/muse-pi` and
   `pi --list-models`.
@@ -214,9 +222,10 @@ in-flight turns are not resumable across a bridge restart.
 - `401` from the bridge — bridge was started with `--api-key`
   but the client has no/different key (OpenCode plugin option
   `apiKey`, Pi env `MUSE_BRIDGE_API_KEY`).
-- Port already in use on bridge start — another bridge (or the
-  vibe-panel instance) already owns 8788; use that one or stop
-  it first. Two bridges must not share one state file.
+- Port already in use on socket start — a manually started
+  bridge already owns 8788; stop it, then
+  `systemctl --user start muse-bridge.socket`. Two bridges must
+  not share one state file.
 - Turns hang then time out — check muse-cli auth
   (`muse-cli status`) and bridge logs; the per-turn wait is
   `--timeout` (default 300s). A gateway reset before the prompt
@@ -230,8 +239,10 @@ in-flight turns are not resumable across a bridge restart.
 1. OpenCode: remove the plugin entry and the `muse` agent from
    `~/.config/opencode/opencode.json`; restart OpenCode.
 2. Pi: `rm ~/.pi/agent/extensions/muse-pi`; `/reload` or restart.
-3. Stop the bridge (`systemctl --user disable --now muse-bridge`
-   if you installed the unit).
+3. Stop the bridge service:
+   `systemctl --user disable --now muse-bridge.socket muse-bridge.service`,
+   then remove `~/.config/systemd/user/muse-bridge.*` and
+   `~/.config/muse-bridge/` if you want the units gone.
 4. Bound Muse side chats remain on muse.ai; delete them with
    `muse-cli session-delete <id>` (`muse-cli threads` lists IDs)
    if you want them gone.
