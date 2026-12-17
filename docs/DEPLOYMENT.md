@@ -130,9 +130,10 @@ Add a dedicated agent bound to the model:
 
 Do not put permission overrides on this agent: agent rules append
 after global rules and would win. Govern access with your global
-permission rules instead (the author's policy: default `ask`,
-allow inside `~/Vibe/*`, allow `webfetch`/`websearch`, ask for
-`.env` reads). The plugin additionally enforces that policy via a
+`permissions` rules instead (the author's policy mirrors Pi's
+passive policy: allowed by default, only sensitive/dangerous access
+asks; image reads and `/tmp/opencode/` allowed, screenshot capture
+intercepted). The plugin additionally enforces that policy via a
 permission `evaluate` hook in Muse-model sessions under any
 agent, with configured `deny` final.
 

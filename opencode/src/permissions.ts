@@ -1,104 +1,137 @@
-// Permission policy enforced for sessions using this model, mirroring
-// the global OpenCode config rules so config edits or saved approvals
-// cannot loosen it: default ask; inside ~/Vibe allow;
-// webfetch/websearch allow. Configured deny stays final (the hook is
-// not invoked for deny). The shell scanner does not evaluate
-// external_directory for file arguments (live-verified), so shell
-// command text is inspected for paths outside ~/Vibe; grep's resource
-// is a regex, not a path.
+// Passive permission policy for sessions using this model, mirroring
+// the Pi policy in ~/.pi/agent/pi-permissions.jsonc (2026-12-17):
+// every tool call is allowed by default; only calls matching a
+// sensitive/dangerous pattern below ask. Configured deny stays final
+// (the hook is not invoked for deny), and a sensitive match asks even
+// if config or a saved approval would allow it. This is a blocklist,
+// not a sandbox: glob patterns match the whole shell command string /
+// tool resource, so obfuscation can evade them.
+//
+// Deviations from Pi at the user's request (2026-12-17): reading an
+// image is allowed (Pi asks), and file access under /tmp/opencode/
+// is allowed even when a sensitive pattern would match. Screenshot
+// capture itself is still intercepted: shell commands invoking grim /
+// scrot / etc. ask, including when writing into /tmp/opencode/.
 
-const ALWAYS_ALLOW_ACTIONS = new Set(["webfetch", "websearch", "question"])
-const FILE_ACTIONS = new Set(["read", "edit", "glob", "external_directory"])
+const READ_ASK_PATTERNS = [
+  "*/.ssh/*", ".ssh/*",
+  "*/.gnupg/*", ".gnupg/*",
+  "*/.aws/*", ".aws/*",
+  "*.env", "*.env.*",
+  "*credentials*", "*secret*",
+  "*.pem", "*.key", "*id_rsa*", "*id_ed25519*",
+  "*/.config/proton-cal/*", ".config/proton-cal/*",
+]
 
-export function resourceInsideVibe(resource: string, vibeRoot: string): boolean {
+const EDIT_ASK_PATTERNS = [
+  "*pi-permissions.jsonc",
+  "*/.pi/*", ".pi/*",
+  "*/.config/*", ".config/*",
+  "*.bashrc", "*.zshrc", "*config.nu", "*env.nu",
+  "/etc/*", "/usr/*", "/boot/*", "/var/*",
+]
+
+const SHELL_ASK_PATTERNS = [
+  // Sensitive: screen, camera, mic, clipboard. Screenshot capture
+  // asks even when the output lands in /tmp/opencode/.
+  "*grim*", "*scrot*", "*maim*", "*spectacle*", "*gnome-screenshot*",
+  "*flameshot*", "*ksnip*", "*screenshot*", "*wf-recorder*",
+  "*x11grab*", "*/dev/video*", "*arecord*", "*parecord*",
+  "*pw-record*", "*wl-paste*", "*xclip -o*", "*xsel*",
+  // Sensitive: secrets in the command line.
+  "*/.ssh/*", "*/.gnupg/*", "*/.aws/*", "*.env*", "*credentials*",
+  "*secret*", "*.pem*", "*id_rsa*", "*id_ed25519*",
+  "*proton-cal/session*", "*pi-permissions*", "*/etc/shadow*",
+  "*/etc/sudoers*", "*.bash_history*", "*.zsh_history*",
+  // Privilege escalation.
+  "*sudo*", "*pkexec*", "*doas *",
+  // Destructive filesystem / disk.
+  "*rm -rf*", "*rm -fr*", "*rm -r *", "*rm --recursive*", "*shred*",
+  "*dd if=*", "*mkfs*", "*wipefs*", "*fdisk*", "*parted*",
+  "*truncate -s 0*", "*> /dev/sd*", "*> /dev/nvme*", "*chmod -R*",
+  "*chmod 777*", "*chown -R*",
+  // Destructive git.
+  "*git reset --hard*", "*git clean -f*", "*git push --force*",
+  "*git push -f*", "*git branch -D*",
+  // System state / processes / packages.
+  "*shutdown*", "*reboot*", "*poweroff*", "*systemctl stop*",
+  "*systemctl disable*", "*systemctl mask*", "*systemctl --user stop*",
+  "*systemctl --user disable*", "*kill -9*", "*killall*", "*pkill*",
+  "*pacman -S*", "*pacman -R*", "*yay -S*", "*paru -S*", "*ufw *",
+  "*iptables*", "*nft *",
+  // Remote access / remote code execution.
+  "*curl*|*sh*", "*wget*|*sh*", "*ssh *", "*scp *", "*nc -l*",
+  "*ncat*", "*socat*",
+]
+
+// Pi's MCP ask patterns, applied to non-standard (MCP) action names.
+const MCP_ASK_PATTERNS = ["*screenshot*", "*secret*", "*credential*"]
+
+const STANDARD_ACTIONS = new Set([
+  "read", "edit", "write", "glob", "grep", "list", "shell",
+  "external_directory", "webfetch", "websearch", "question",
+  "subagent", "skill", "execute", "codemode", "todowrite", "lsp",
+])
+
+const globCache = new Map<string, RegExp>()
+
+function globMatches(pattern: string, value: string): boolean {
+  let re = globCache.get(pattern)
+  if (!re) {
+    const body = pattern
+      .split("")
+      .map((ch) =>
+        ch === "*" ? "[\\s\\S]*" : ch === "?" ? "[\\s\\S]" : ch.replace(/[.+^${}()|[\]\\]/g, "\\$&"),
+      )
+      .join("")
+    re = new RegExp(`^${body}$`)
+    globCache.set(pattern, re)
+  }
+  return re.test(value)
+}
+
+function matchesAny(patterns: string[], values: string[]): boolean {
+  return values.some((value) => patterns.some((pattern) => globMatches(pattern, value)))
+}
+
+function isTmpOpencode(resource: string): boolean {
   const r = resource.replaceAll("\\", "/")
-  if (r === "*" || r.startsWith("*/")) return false
-  if (r === vibeRoot || r.startsWith(vibeRoot + "/")) return true
-  if (r === "~/Vibe" || r.startsWith("~/Vibe/")) return true
-  // Location-relative internal path (read/edit/glob resources).
-  return (
-    !r.startsWith("/") &&
-    !r.startsWith("~") &&
-    r !== ".." &&
-    !r.startsWith("../") &&
-    !r.includes("/../")
-  )
-}
-
-const SHELL_SYSTEM_PREFIXES = ["/usr/bin/", "/bin/", "/usr/local/bin/", "/dev/null", "/dev/stdout", "/dev/stderr"]
-
-// Path-like tokens in shell text: starting with ~, $HOME, or /, up to the
-// next whitespace, quote, or shell separator. This is the one place a
-// regex earns its keep: tokens can start mid-word (e.g. --file=/etc/x).
-const SHELL_PATH_TOKEN = /(?:~|\$HOME|\/)[^\s'";|&<>()]*/g
-
-// `cd ..` (bare parent, no slash) is the one outside move the path-token
-// scan below cannot see; `cd ~/...`, `cd /...`, and `cd ../...` are all
-// caught by the token/parent checks.
-// Word/separator split for shell text (whitespace, ;, |, &).
-const SHELL_WORD_SEPARATOR = /[\s;|&]+/
-
-function cdToParent(command: string): boolean {
-  const words = command.split(SHELL_WORD_SEPARATOR)
-  for (let i = 0; i + 1 < words.length; i++) {
-    if (words[i] === "cd" && words[i + 1] === "..") return true
-  }
-  return false
-}
-
-// A ../ segment at the start of the command or right after whitespace,
-// a quote, or `=` (e.g. cat ../x, --file=../x).
-function hasParentTraversal(command: string): boolean {
-  for (let i = command.indexOf("../"); i >= 0; i = command.indexOf("../", i + 1)) {
-    if (i === 0 || " \t\n\r'\"=".includes(command[i - 1])) return true
-  }
-  return false
-}
-
-export function shellCommandOutsideVibe(command: string, vibeRoot: string): boolean {
-  if (cdToParent(command)) return true
-  for (const raw of command.match(SHELL_PATH_TOKEN) ?? []) {
-    let token = raw
-    while (token && ":.,".includes(token[token.length - 1])) token = token.slice(0, -1)
-    if (SHELL_SYSTEM_PREFIXES.some((prefix) => token === prefix || token.startsWith(prefix))) continue
-    if (resourceInsideVibe(token, vibeRoot)) continue
-    return true
-  }
-  return hasParentTraversal(command)
-}
-
-// .env / .env.<suffix> basenames ask, except the shareable .env.example.
-function isEnvFile(resource: string): boolean {
-  const base = resource.slice(resource.lastIndexOf("/") + 1)
-  if (base === ".env") return true
-  return base.startsWith(".env.") && base.length > ".env.".length && base !== ".env.example"
+  return r === "/tmp/opencode" || r.startsWith("/tmp/opencode/")
 }
 
 export function enforcePermission(
   event: any,
   museSessions: ReadonlySet<string>,
-  vibeRoot = `${process.env.HOME ?? ""}/Vibe`,
 ): void {
   if (!museSessions.has(event.sessionID)) return
   if (event.effect === "deny") return
+  const action = String(event.action ?? "")
   const resources: string[] = event.resources ?? []
-  let allowed = false
-  if (ALWAYS_ALLOW_ACTIONS.has(event.action)) {
-    allowed = true
-  } else if (event.action === "grep") {
-    allowed = true
-  } else if (event.action === "shell") {
-    allowed = resources.every((cmd) => !shellCommandOutsideVibe(cmd, vibeRoot))
-  } else if (FILE_ACTIONS.has(event.action)) {
-    allowed =
-      resources.length > 0 &&
-      resources.every((r) => resourceInsideVibe(r, vibeRoot)) &&
-      !(event.action === "read" && resources.some(isEnvFile))
+  if (action === "doom_loop") {
+    event.effect = "deny"
+    event.message = "Muse model session: doom_loop denied (passive policy)"
+    return
   }
-  event.effect = allowed ? "allow" : "ask"
-  if (!allowed) {
+  let ask = false
+  if (action === "powershell") {
+    ask = true
+  } else if (action === "shell") {
+    ask = matchesAny(SHELL_ASK_PATTERNS, resources)
+  } else if (action === "read") {
+    ask = resources.some(
+      (r) => !isTmpOpencode(r) && matchesAny(READ_ASK_PATTERNS, [r]),
+    )
+  } else if (action === "edit" || action === "write") {
+    ask = resources.some(
+      (r) => !isTmpOpencode(r) && matchesAny(EDIT_ASK_PATTERNS, [r]),
+    )
+  } else if (!STANDARD_ACTIONS.has(action)) {
+    ask = matchesAny(MCP_ASK_PATTERNS, [action])
+  }
+  event.effect = ask ? "ask" : "allow"
+  if (ask) {
     event.message =
-      `Muse model session: approval required for ${event.action} ` +
-      "(default ask; ~/Vibe and web allowed)"
+      `Muse model session: approval required for ${action} ` +
+      "(passive policy; sensitive/dangerous pattern matched)"
   }
 }

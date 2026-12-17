@@ -133,16 +133,20 @@ the conversation state, so this project makes the delta explicit:
   (ephemeral, unbound generate turn) for a one-line summary —
   OpenCode's title prompt is never forwarded; local heuristic
   fallback on failure.
-- OpenCode permissions are governed by global config rules (the
-  `muse` agent points at `muse-opencode/muse` and carries no
-  permission overrides, since agent rules append after global rules
-  and would win): default `ask`, inside `~/Vibe/*` allowed
-  (read/edit/glob/grep/shell, with `external_directory` allowing only
-  `~/Vibe/*`), and `webfetch`/`websearch` allowed. The plugin also
-  enforces the same policy via a permission `evaluate` hook in
-  Muse-model sessions under any agent, so config edits or saved
-  approvals cannot loosen it; configured `deny` stays final. Pi
-  permissions are governed by Pi's own permission system.
+- OpenCode permissions mirror the Pi passive policy
+  (`~/.pi/agent/pi-permissions.jsonc`): allowed by default, only
+  sensitive/dangerous access asks (screenshot capture, camera/mic/
+  clipboard, secret reads, policy/config/system writes, sudo/pkexec,
+  destructive rm/git/disk, shutdown/service/package/firewall,
+  ssh/scp/curl|sh; `powershell` asks, `doom_loop` denies). Image
+  reads and file access under `/tmp/opencode/` are allowed;
+  screenshot capture is still intercepted. Global config `permissions`
+  rules carry this for every agent (the `muse` agent carries no
+  overrides, since agent rules append after global rules and would
+  win), and the plugin enforces the same policy via a permission
+  `evaluate` hook in Muse-model sessions under any agent, so config
+  edits or saved approvals cannot loosen it; configured `deny` stays
+  final. Pi permissions are governed by Pi's own permission system.
 
 See `docs/DESIGN.md` for the full spec and validated hook behavior,
 and `docs/PROTOCOL_V2.md` for the Muse ↔ bridge draft encoding.

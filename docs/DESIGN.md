@@ -102,13 +102,16 @@ Common to both harnesses:
 
 OpenCode-specific:
 
-- Permissions are governed by global OpenCode config rules; the muse
-  agent carries no permission overrides (agent rules append after
-  global rules and would win): default ask, inside ~/Vibe/* allowed
-  (external_directory allows only ~/Vibe/*), webfetch/websearch
-  allowed. The plugin enforces the same policy via a permission
-  evaluate hook in Muse-model sessions under any agent; configured
-  deny stays final.
+- Permissions mirror the Pi passive policy: allowed by default, only
+  sensitive/dangerous patterns ask (screenshot capture, secrets,
+  policy/config/system writes, sudo/pkexec, destructive actions,
+  ssh/scp/curl|sh; powershell asks, doom_loop denies). Image reads
+  and /tmp/opencode/ file access are allowed; screenshot capture is
+  intercepted. Global OpenCode config `permissions` rules carry this
+  for every agent; the muse agent carries no overrides (agent rules
+  append after global rules and would win). The plugin enforces the
+  same policy via a permission evaluate hook in Muse-model sessions
+  under any agent; configured deny stays final.
 - Title generation: the plugin's title hook sends only the first user
   request to Muse via an ephemeral generate turn (no session binding,
   no side-chat pollution) with a minimal plugin-written instruction
