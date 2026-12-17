@@ -99,7 +99,10 @@ Rules:
    finished round has no settle latency and a slow follow-up bubble is
    not cut off by that threshold. Prose or another dispatch after the
    marker means it does not count; one inside a lengthened raw argument
-   is ordinary content. Replies without a trailing marker (forgotten,
+   is ordinary content. A stray standalone `<<<END>>>` line outside any
+   block (the model occasionally duplicates a block's closer, observed
+   2026-12-17) is framing noise: the parser strips it from the visible
+   text and it does not void the marker. Replies without a trailing marker (forgotten,
    malformed, pre-marker sessions) fall back to deliberately long quiet
    waits in `bridge_pkg/reply_rules.py`: 30 s after a dispatch round
    (`TOOLCALL_GRACE`), 45 s after a plain reply (`SETTLE_QUIET`), 90 s

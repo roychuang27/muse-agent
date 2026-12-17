@@ -281,6 +281,16 @@ def _v2_snippet(s):
     return " ".join(str(s).split())[:60]
 
 
+def _drop_stray_v2_end_lines(chunk):
+    """Drop standalone end-marker lines from visible prose. The model
+    sometimes duplicates a block's closer (or emits one in place of the
+    message_end dispatch); outside a block such a line is framing
+    noise, never prose. Inline mentions and lengthened-raw content
+    (which lives inside a segment, not in these chunks) are untouched."""
+    return "".join(part for part in chunk.splitlines(True)
+                   if part.strip() != _V2_END)
+
+
 def _consume_raw(lines, j, count):
     """Raw block content from line j until a line that is exactly
     '>' * count. -> (content|None, next_index, terminator) where
@@ -494,7 +504,9 @@ def parse_reply_drafts(text, allowed=None):
     finished, so the bridge need not wait out the quiet-settle fallback.
     A marker with prose or another dispatch after it does not count
     (it is still stripped from the visible text), and one inside a
-    lengthened raw argument is ordinary content, never a marker."""
+    lengthened raw argument is ordinary content, never a marker.
+    Stray standalone end-marker lines outside any block (a duplicated
+    closer) are likewise stripped and do not void the marker."""
     if not text:
         return text, [], [], False
     segments = _parse_v1_segments(text, allowed)
@@ -510,9 +522,11 @@ def parse_reply_drafts(text, allowed=None):
     if not accepted:
         accepted = _bare_segments(text, allowed)
         if not accepted:
-            return text, [], [], False
+            cleaned = _drop_stray_v2_end_lines(text)
+            return (cleaned.strip() if cleaned != text else text), [], [], False
     message_end = any(seg.get("message_end")
-                      and not text[seg["end"]:].strip()
+                      and not _drop_stray_v2_end_lines(
+                          text[seg["end"]:]).strip()
                       for seg in accepted)
     calls, blocked, malformed, errors = [], [], [], []
     offered = ""
@@ -537,9 +551,9 @@ def parse_reply_drafts(text, allowed=None):
                     "in a <<<DISPATCH>>> block")
     visible, last = [], 0
     for seg in accepted:
-        visible.append(text[last:seg["start"]])
+        visible.append(_drop_stray_v2_end_lines(text[last:seg["start"]]))
         last = seg["end"]
-    visible.append(text[last:])
+    visible.append(_drop_stray_v2_end_lines(text[last:]))
     out = "".join(visible).strip()
     if blocked:
         out = (out + "\n\n[draft tool call(s) blocked by bridge allowlist: "

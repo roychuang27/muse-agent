@@ -504,6 +504,34 @@ class TestProtocolV2(unittest.TestCase):
             text + "\n" + marker, self.A)
         self.assertTrue(end)
 
+    def test_stray_end_lines_are_stripped_not_visible(self):
+        marker = f'{self.D}\nname: message_end\n{self.E}'
+        shell = (f'{self.D}\nname: shell\ncommand: <<<\nls\n>>>\n{self.E}')
+        # Duplicated closer between the tool block and message_end
+        # (observed live): no leak, call and marker both count.
+        vis, calls, errs, end = m.parse_reply_drafts(
+            f"checking.\n{shell}\n{self.E}\n{marker}", self.A)
+        self.assertEqual((vis, errs, end), ("checking.", [], True))
+        self.assertEqual(calls, [{"name": "shell", "args": {"command": "ls"}}])
+        # Duplicated closer in place of message_end: still no leak;
+        # the round just falls back to the quiet-settle wait.
+        vis, calls, errs, end = m.parse_reply_drafts(
+            f"checking.\n{shell}\n{self.E}", self.A)
+        self.assertEqual((vis, errs, end), ("checking.", [], False))
+        self.assertEqual(len(calls), 1)
+        # Extra closer after message_end does not void the marker.
+        vis, _calls, errs, end = m.parse_reply_drafts(
+            f"done.\n{marker}\n{self.E}", self.A)
+        self.assertEqual((vis, errs, end), ("done.", [], True))
+        # Plain final answer with a stray closer and no dispatch at all.
+        vis, calls, errs, end = m.parse_reply_drafts(
+            f"done.\n{self.E}", self.A)
+        self.assertEqual((vis, calls, errs, end), ("done.", [], [], False))
+        # An inline mention is prose, not framing, and stays.
+        vis, _calls, _errs, _end = m.parse_reply_drafts(
+            f"the {self.E} line closes a block.", self.A)
+        self.assertEqual(vis, f"the {self.E} line closes a block.")
+
     def test_fallback_waits_are_long(self):
         # Only for replies without a trailing message_end; the marker
         # path returns immediately (see the session-binding test).
